@@ -1,0 +1,230 @@
+id: nacl-lockout-001
+title: "NACL Blocking Production Traffic"
+difficulty: medium
+category: troubleshoot
+description: >
+  AcmeCorp's web application is unreachable. Users are getting timeouts
+  when trying to access the HTTPS endpoint. The dev team swears they didn't
+  change anything. Sarah from the network team is "almost certain" she knows
+  what the problem is — and she's wrong about most of it.
+objective: >
+  Find and fix the misconfigured Network ACL that is blocking inbound HTTPS
+  traffic and outbound ephemeral port traffic to the web server subnet.
+services:
+  - vpc
+  - ec2
+
+npc:
+  name: Sarah
+  role: Cloud Infrastructure Lead, AcmeCorp
+  avatar: sarah
+  personality: confident_but_wrong
+  greeting: >
+    Hi! Sarah here. We have a major outage — our web app has been down for
+    2 hours. I'm pretty sure it's a security group issue. I checked the NACLs
+    and they look fine to me. Can you take a look at the security groups first?
+  messages:
+    - trigger: "nacl|network acl|access control"
+      text: >
+        I already checked the NACLs. The rules look correct to me.
+        Rule 100 allows all traffic inbound, that should be enough.
+        It's almost certainly the security groups causing this.
+      misleading: true
+
+    - trigger: "security group|sg|inbound rule"
+      text: >
+        The security group has port 443 open from 0.0.0.0/0. I set that up
+        myself when we first deployed. It should be fine. Have you tried
+        checking if the instance is actually running?
+
+    - trigger: "instance|running|ec2|server"
+      text: >
+        The instance is running, I checked CloudWatch and it looks healthy.
+        CPU is fine. It must be a network configuration issue, not the instance.
+
+    - trigger: "ephemeral|return|response|1024|32768|65535"
+      text: >
+        Ephemeral ports? Yeah those are fine. NACLs are stateless so you need
+        those, but I'm pretty sure I added an outbound rule for them.
+        Actually... hmm. Let me check. No wait, I think someone else handled that.
+        It should be fine though.
+      misleading: true
+
+    - trigger: "deny|block|rule 90|explicit deny"
+      text: >
+        A deny rule? I don't remember adding any deny rules. That seems extreme.
+        Maybe someone else on the team added it? We had a security audit last week.
+
+    - trigger: "fix|solution|how|resolve|change"
+      text: >
+        If there really is a deny rule someone must have added it by mistake during
+        the security audit. You should be able to delete it. Also check the
+        outbound ephemeral ports — I guess I might have missed those.
+
+    - trigger: "port 443|https|ssl|tls"
+      text: >
+        Yeah 443 should definitely be open. Inbound NACL rule 100 allows all
+        traffic, right? So 443 should be covered. Unless... there's a deny
+        rule with a lower rule number? That would take priority. Let me think...
+      misleading: true
+
+initial_state:
+  vpcs:
+    - VpcId: vpc-prod001
+      CidrBlock: "10.0.0.0/16"
+      State: available
+      IsDefault: false
+      Tags:
+        - Key: Name
+          Value: Production-VPC
+
+  subnets:
+    - SubnetId: subnet-web001
+      VpcId: vpc-prod001
+      CidrBlock: "10.0.1.0/24"
+      AvailabilityZone: us-east-1a
+      MapPublicIpOnLaunch: true
+      State: available
+      Tags:
+        - Key: Name
+          Value: Web-Public-Subnet
+
+  internet_gateways:
+    - InternetGatewayId: igw-prod001
+      Attachments:
+        - VpcId: vpc-prod001
+          State: available
+      Tags:
+        - Key: Name
+          Value: Production-IGW
+
+  route_tables:
+    - RouteTableId: rtb-web001
+      VpcId: vpc-prod001
+      Routes:
+        - DestinationCidrBlock: "10.0.0.0/16"
+          GatewayId: local
+          State: active
+        - DestinationCidrBlock: "0.0.0.0/0"
+          GatewayId: igw-prod001
+          State: active
+      Associations:
+        - RouteTableAssociationId: rtbassoc-web01
+          SubnetId: subnet-web001
+          Main: false
+      Tags:
+        - Key: Name
+          Value: Web-Route-Table
+
+  network_acls:
+    - NetworkAclId: acl-prod001
+      VpcId: vpc-prod001
+      IsDefault: false
+      Entries:
+        # Inbound: explicit DENY on 443 (the bug — lower rule number wins)
+        - RuleNumber: 90
+          Protocol: "6"
+          RuleAction: deny
+          Egress: false
+          CidrBlock: "0.0.0.0/0"
+          PortRange:
+            From: 443
+            To: 443
+        # Inbound: allow all (but rule 90 takes priority for port 443)
+        - RuleNumber: 100
+          Protocol: "-1"
+          RuleAction: allow
+          Egress: false
+          CidrBlock: "0.0.0.0/0"
+        # Inbound: deny all catch-all
+        - RuleNumber: 32767
+          Protocol: "-1"
+          RuleAction: deny
+          Egress: false
+          CidrBlock: "0.0.0.0/0"
+        # Outbound: MISSING ephemeral ports (the second bug)
+        - RuleNumber: 100
+          Protocol: "6"
+          RuleAction: allow
+          Egress: true
+          CidrBlock: "0.0.0.0/0"
+          PortRange:
+            From: 80
+            To: 80
+        - RuleNumber: 32767
+          Protocol: "-1"
+          RuleAction: deny
+          Egress: true
+          CidrBlock: "0.0.0.0/0"
+      Associations:
+        - SubnetId: subnet-web001
+      Tags:
+        - Key: Name
+          Value: Web-NACL
+
+  security_groups:
+    - GroupId: sg-web001
+      GroupName: WebServer-SG
+      VpcId: vpc-prod001
+      Description: Web server security group
+      IpPermissions:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          IpRanges:
+            - CidrIp: "0.0.0.0/0"
+          UserIdGroupPairs: []
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          IpRanges:
+            - CidrIp: "10.0.0.0/8"
+          UserIdGroupPairs: []
+      IpPermissionsEgress:
+        - IpProtocol: "-1"
+          IpRanges:
+            - CidrIp: "0.0.0.0/0"
+          UserIdGroupPairs: []
+      Tags:
+        - Key: Name
+          Value: WebServer-SG
+
+  instances:
+    - InstanceId: i-web001
+      InstanceType: t3.large
+      State:
+        Name: running
+      PublicIpAddress: "54.123.45.67"
+      PrivateIpAddress: "10.0.1.100"
+      SubnetId: subnet-web001
+      VpcId: vpc-prod001
+      SecurityGroups:
+        - GroupId: sg-web001
+          GroupName: WebServer-SG
+      KeyName: prod-key
+      ImageId: ami-0abcdef1234567890
+      Tags:
+        - Key: Name
+          Value: WebServer-Prod
+
+win_conditions:
+  - type: nacl_rule_exists
+    nacl_id: acl-prod001
+    direction: inbound
+    port: 443
+    action: allow
+    description: "Inbound rule 90 deny on port 443 removed or overridden by a lower-numbered allow"
+
+  - type: nacl_rule_exists
+    nacl_id: acl-prod001
+    direction: outbound
+    port: 1024
+    action: allow
+    description: "Outbound ephemeral ports (1024-65535) allowed so return traffic can flow"
+
+hints:
+  - "NACLs are stateless and process rules in order — the LOWEST rule number that matches wins."
+  - "Check all the NACL inbound rules carefully. A DENY rule with a lower number than your ALLOW will block traffic."
+  - "After fixing inbound traffic, don't forget that return traffic needs outbound rules for ephemeral ports (1024-65535)."
+  - "Sarah thinks the NACLs are fine — don't take her word for it. Look at the actual rules."
+  - "The security group is correctly configured; the problem is at the NACL layer."

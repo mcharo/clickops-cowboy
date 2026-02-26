@@ -1,0 +1,183 @@
+id: vpn-setup-001
+title: "Site-to-Site VPN Setup"
+difficulty: medium
+category: setup
+description: >
+  AcmeCorp needs to connect their on-premises network to their AWS VPC using
+  a Site-to-Site VPN. Their network engineer Dave will provide you with the
+  necessary information — but Dave has a habit of being confidently wrong.
+  Verify everything before you configure it.
+objective: >
+  Create a Site-to-Site VPN connection between the AcmeCorp VPC and their
+  on-premises network. The VPN must have at least one tunnel in UP state.
+services:
+  - vpc
+  - ec2
+
+npc:
+  name: Dave
+  role: Senior Network Engineer, AcmeCorp
+  avatar: dave
+  personality: confident_but_wrong
+  greeting: >
+    Hey! Great, you're finally on. I'm Dave, network engineer here at AcmeCorp.
+    We need to get this VPN up between our on-prem and AWS. I've got all the
+    details you need. Just ask me anything — I've done this a hundred times.
+  messages:
+    - trigger: "bgp|asn|autonomous"
+      text: >
+        Our BGP ASN? That's 65000. Standard private ASN, been using it for years.
+        Actually wait — it might be 65001. You know what, it's definitely 65000.
+        I set it up myself.
+      misleading: true
+
+    - trigger: "ip|address|gateway|public"
+      text: >
+        Our public IP is 203.0.113.47. That's the static IP on our edge router.
+        Actually, let me double check... yeah, 203.0.113.47. Rock solid.
+
+    - trigger: "cidr|subnet|range|network|on.prem|onprem|office"
+      text: >
+        Our on-prem network is 192.168.0.0/16. Covers our whole office.
+        Although... we did carve out a data center segment. Hmm.
+        No it's fine, just use 192.168.0.0/16.
+
+    - trigger: "tunnel|ike|psk|secret|key|pre.shared"
+      text: >
+        We use IKEv2 for the tunnel. Pre-shared key is whatever AWS generates,
+        we'll import that on our end. Static routing — we don't do BGP between
+        the tunnels, just static routes.
+
+    - trigger: "route|routing|static"
+      text: >
+        Use static routing. The route you want to propagate is 192.168.0.0/16.
+        Add that as a static route on the VPN connection side.
+
+    - trigger: "working|up|tunnel|status|connected|ping"
+      text: >
+        Yeah it's definitely not working on our end yet because you haven't
+        finished setting up AWS side. Once you create the VPN connection and
+        give me the tunnel IPs I'll bring it up on our router.
+        The BGP ASN is definitely 65000 by the way.
+      misleading: true
+
+    - trigger: "wrong|incorrect|error|mistake|asn|65000"
+      text: >
+        Look, I've been doing networking for 15 years. The ASN is 65000.
+        I configured it myself. If something isn't working it's not the ASN.
+      misleading: true
+
+initial_state:
+  vpcs:
+    - VpcId: vpc-0a1b2c3d4e5f
+      CidrBlock: "10.0.0.0/16"
+      State: available
+      IsDefault: false
+      Tags:
+        - Key: Name
+          Value: AcmeCorp-Production
+
+  subnets:
+    - SubnetId: subnet-0a1b2c3d01
+      VpcId: vpc-0a1b2c3d4e5f
+      CidrBlock: "10.0.1.0/24"
+      AvailabilityZone: us-east-1a
+      MapPublicIpOnLaunch: false
+      State: available
+      Tags:
+        - Key: Name
+          Value: Private-Subnet-1a
+
+    - SubnetId: subnet-0a1b2c3d02
+      VpcId: vpc-0a1b2c3d4e5f
+      CidrBlock: "10.0.2.0/24"
+      AvailabilityZone: us-east-1b
+      MapPublicIpOnLaunch: false
+      State: available
+      Tags:
+        - Key: Name
+          Value: Private-Subnet-1b
+
+  route_tables:
+    - RouteTableId: rtb-main001
+      VpcId: vpc-0a1b2c3d4e5f
+      Routes:
+        - DestinationCidrBlock: "10.0.0.0/16"
+          GatewayId: local
+          State: active
+      Associations:
+        - RouteTableAssociationId: rtbassoc-main01
+          Main: true
+      Tags:
+        - Key: Name
+          Value: Main Route Table
+
+  instances:
+    - InstanceId: i-0abc123def456
+      InstanceType: t3.medium
+      State:
+        Name: running
+      PrivateIpAddress: "10.0.1.10"
+      SubnetId: subnet-0a1b2c3d01
+      VpcId: vpc-0a1b2c3d4e5f
+      SecurityGroups:
+        - GroupId: sg-webserver01
+          GroupName: WebServer-SG
+      KeyName: acmecorp-key
+      ImageId: ami-0abcdef1234567890
+      Tags:
+        - Key: Name
+          Value: WebServer-01
+
+  security_groups:
+    - GroupId: sg-webserver01
+      GroupName: WebServer-SG
+      VpcId: vpc-0a1b2c3d4e5f
+      Description: Security group for web servers
+      IpPermissions:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          IpRanges:
+            - CidrIp: "0.0.0.0/0"
+          UserIdGroupPairs: []
+      IpPermissionsEgress:
+        - IpProtocol: "-1"
+          IpRanges:
+            - CidrIp: "0.0.0.0/0"
+          UserIdGroupPairs: []
+      Tags:
+        - Key: Name
+          Value: WebServer-SG
+
+win_conditions:
+  - type: resource_exists
+    resource_type: customer_gateway
+    description: "Customer Gateway created with AcmeCorp's public IP"
+
+  - type: resource_property
+    resource_type: customer_gateway
+    property: IpAddress
+    value: "203.0.113.47"
+    description: "Customer Gateway has correct public IP (203.0.113.47)"
+
+  - type: resource_exists
+    resource_type: vpn_gateway
+    description: "Virtual Private Gateway created"
+
+  - type: resource_exists
+    resource_type: vpn_connection
+    description: "VPN Connection created"
+
+  - type: resource_property
+    resource_type: vpn_connection
+    property: State
+    value: available
+    description: "VPN Connection is in 'available' state"
+
+hints:
+  - "You need a Customer Gateway (CGW) representing AcmeCorp's on-premises router."
+  - "A Virtual Private Gateway (VGW) is the AWS side of the VPN — attach it to the VPC."
+  - "Dave mentioned the BGP ASN is 65000. Double-check this — the correct ASN is 64512."
+  - "After creating the VPN Connection, add a static route for the on-premises CIDR (192.168.0.0/16)."
+  - "Route propagation on the route table lets traffic know how to reach the on-premises network."

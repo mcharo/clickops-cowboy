@@ -1,0 +1,175 @@
+id: iam-trust-001
+title: "IAM Role Trust Relationship Chaos"
+difficulty: hard
+category: troubleshoot
+description: >
+  AcmeCorp's Lambda function can't write to S3 and their EC2 instances can't
+  assume the required deployment role. Raj from the DevOps team has been
+  "fixing" IAM all morning. He's made things worse. Nothing is trusting
+  the right principals and the policies are attached to the wrong things.
+objective: >
+  Fix the IAM trust relationships so that EC2 can assume the DeploymentRole
+  and the Lambda execution role trusts lambda.amazonaws.com. Ensure the
+  S3WritePolicy is attached to the Lambda role.
+services:
+  - iam
+  - ec2
+
+npc:
+  name: Raj
+  role: Senior DevOps Engineer, AcmeCorp
+  avatar: raj
+  personality: confident_but_wrong
+  greeting: >
+    Hey, Raj here. I've been fighting IAM all morning. I think I got it mostly
+    sorted out. The Lambda role should have the right trust policy now —
+    I updated it to trust ec2.amazonaws.com so it can run on our servers.
+    The deployment role should be good too.
+  messages:
+    - trigger: "lambda|trust|principal"
+      text: >
+        Yeah I updated the Lambda execution role trust policy. I set the principal
+        to ec2.amazonaws.com because the Lambda runs on EC2 under the hood, right?
+        That should be correct.
+      misleading: true
+
+    - trigger: "ec2|deployment|assume|role"
+      text: >
+        The EC2 DeploymentRole — yeah I think the trust policy on that one is
+        set to lambda.amazonaws.com. I was going to fix that but got sidetracked.
+        Or wait, maybe I did fix it? I made a lot of changes this morning.
+      misleading: true
+
+    - trigger: "s3|policy|write|put|bucket"
+      text: >
+        The S3WritePolicy — I attached that to the EC2 role because I thought
+        that's where it was needed. The Lambda role might not have it.
+        Actually I'm not sure. I was copy-pasting ARNs and might have mixed them up.
+
+    - trigger: "trust policy|assume role policy"
+      text: >
+        The trust policy defines who can assume the role. For Lambda it should
+        be... ec2? No wait. It should be the Lambda service. lambda.amazonaws.com.
+        Yeah I definitely set that correctly. I think.
+      misleading: true
+
+    - trigger: "attach|policy|permission"
+      text: >
+        Policies... yeah. The S3WritePolicy needs to be on the Lambda role.
+        I thought I did that. Check the DeploymentRole too, it should have
+        AmazonEC2FullAccess attached. Or maybe AdministratorAccess. I went a bit
+        overboard trying to fix things quickly.
+
+    - trigger: "what|wrong|issue|problem|broken"
+      text: >
+        Honestly? I might have swapped the trust policies between the two roles
+        by accident. The Lambda role might be trusting EC2 and the EC2 role
+        might be trusting Lambda. Classic copy-paste error. Sorry about that.
+
+initial_state:
+  iam_roles:
+    - RoleId: AROA-LAMBDA-EXEC-001
+      RoleName: LambdaExecutionRole
+      Arn: "arn:aws:iam::123456789012:role/LambdaExecutionRole"
+      Description: "Execution role for AcmeCorp Lambda functions"
+      # BUG: Trust policy trusts EC2 instead of Lambda
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      # BUG: S3WritePolicy NOT attached (it's on the wrong role)
+      AttachedPolicies:
+        - PolicyName: CloudWatchLogsPolicy
+          PolicyArn: "arn:aws:iam::aws:policy/CloudWatchLogsFullAccess"
+      Tags:
+        - Key: Team
+          Value: Platform
+
+    - RoleId: AROA-DEPLOY-001
+      RoleName: DeploymentRole
+      Arn: "arn:aws:iam::123456789012:role/DeploymentRole"
+      Description: "Role assumed by EC2 deployment instances"
+      # BUG: Trust policy trusts Lambda instead of EC2
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      AttachedPolicies:
+        - PolicyName: S3WritePolicy
+          PolicyArn: "arn:aws:iam::123456789012:policy/S3WritePolicy"
+        - PolicyName: CodeDeployPolicy
+          PolicyArn: "arn:aws:iam::aws:policy/AWSCodeDeployDeployerAccess"
+      Tags:
+        - Key: Team
+          Value: DevOps
+
+  iam_policies:
+    - PolicyId: ANPA-S3WRITE-001
+      PolicyName: S3WritePolicy
+      Arn: "arn:aws:iam::123456789012:policy/S3WritePolicy"
+      Description: "Allows writing to the AcmeCorp artifacts S3 bucket"
+      Document:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - s3:PutObject
+              - s3:GetObject
+              - s3:DeleteObject
+            Resource: "arn:aws:s3:::acmecorp-artifacts/*"
+
+    - PolicyId: ANPA-CW-001
+      PolicyName: CloudWatchLogsPolicy
+      Arn: "arn:aws:iam::aws:policy/CloudWatchLogsFullAccess"
+      Description: "CloudWatch Logs full access"
+      Document:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: "logs:*"
+            Resource: "*"
+
+  instances:
+    - InstanceId: i-deploy001
+      InstanceType: t3.medium
+      State:
+        Name: running
+      PrivateIpAddress: "10.0.1.50"
+      SubnetId: subnet-deploy001
+      VpcId: vpc-deploy001
+      SecurityGroups:
+        - GroupId: sg-deploy001
+          GroupName: Deployment-SG
+      ImageId: ami-0abcdef1234567890
+      Tags:
+        - Key: Name
+          Value: Deployment-Server
+
+win_conditions:
+  - type: trust_relationship
+    resource_id: LambdaExecutionRole
+    value: lambda.amazonaws.com
+    description: "LambdaExecutionRole trusts lambda.amazonaws.com"
+
+  - type: trust_relationship
+    resource_id: DeploymentRole
+    value: ec2.amazonaws.com
+    description: "DeploymentRole trusts ec2.amazonaws.com"
+
+  - type: iam_policy_attached
+    resource_id: LambdaExecutionRole
+    value: S3WritePolicy
+    description: "S3WritePolicy attached to LambdaExecutionRole"
+
+hints:
+  - "Raj swapped the trust policies on the two roles. Check who each role is supposed to be trusted by."
+  - "A Lambda execution role must trust the 'lambda.amazonaws.com' service principal, not EC2."
+  - "EC2 instance roles must trust 'ec2.amazonaws.com' so instances can assume them."
+  - "The S3WritePolicy is on the wrong role — move it to LambdaExecutionRole."
+  - "Use the IAM console to edit Trust Relationships and Permissions on each role."
